@@ -1,4 +1,5 @@
-import { sb, money, esc, img, waLink, getSettings } from './common.js';
+import { sb, money, esc, img, waLink, getSettings, onlyDigits } from './common.js';
+import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -13,6 +14,34 @@ let dataReady;
 const wa = (text) => waLink(S.whatsapp || DEFAULT_WA, text);
 const productUrl = (p) => `${location.origin}${location.pathname}#/produto/${p.slug}`;
 const interestMsg = (p, color = '') => `Olá! Gostei da ${p.name}${color && (p.colors || []).length > 1 ? ` na cor ${color}` : ''} 💛\n${productUrl(p)}`;
+const customMsg = (p) => `Olá! Gostei da ${p.name} e queria personalizar ✨\n${productUrl(p)}`;
+const soldOut = (p) => !p.made_to_order && p.stock <= 0;
+const payOn = () => S.mp_enabled === true;
+// "Quero esta": compra direto no site (Mercado Pago) quando o pagamento estiver ativo; senão, WhatsApp.
+const buyHref = (p, color = '') => `#/comprar/${p.slug}${color ? `?cor=${encodeURIComponent(color)}` : ''}`;
+const buyAttrs = (p, color = '') => (payOn()
+  ? `href="${esc(buyHref(p, color))}"`
+  : `href="${wa(interestMsg(p, color))}" target="_blank" rel="noopener"`);
+const setBuy = (a, p, color) => { if (a) a.setAttribute('href', payOn() ? buyHref(p, color) : wa(interestMsg(p, color))); };
+let pollTimer = null;
+
+async function api(action, payload = {}) {
+  let r;
+  try {
+    r = await fetch(`${SUPABASE_URL}/functions/v1/loja`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${SUPABASE_ANON_KEY}` },
+      body: JSON.stringify({ action, ...payload }),
+    });
+  } catch { throw new Error('Sem conexão. Verifique sua internet e tente de novo.'); }
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.error || 'Algo deu errado. Tente novamente.');
+  return d;
+}
+const local = {
+  get(k) { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch { return null; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* sem armazenamento */ } },
+};
 
 const WA_ICON = '<svg viewBox="0 0 32 32" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M16 3a13 13 0 0 0-11.2 19.6L3 29l6.6-1.7A13 13 0 1 0 16 3Zm0 23.7c-2 0-4-.6-5.7-1.6l-.4-.2-3.9 1 1-3.8-.3-.4A10.7 10.7 0 1 1 16 26.7Zm5.9-8c-.3-.2-1.9-1-2.2-1-.3-.1-.5-.2-.7.1l-1 1.2c-.2.2-.4.3-.7.1a8.8 8.8 0 0 1-4.4-3.8c-.3-.6.3-.5 1-1.7.1-.2 0-.4 0-.6l-1-2.4c-.3-.6-.5-.5-.7-.5h-.6c-.2 0-.6.1-.9.4-.3.3-1.2 1.1-1.2 2.8s1.2 3.3 1.4 3.5c.2.2 2.4 3.6 5.8 5 2.1.9 3 1 4 .8.7-.1 1.9-.8 2.2-1.5.3-.8.3-1.4.2-1.5-.1-.2-.3-.3-.6-.4Z"/></svg>';
 
@@ -45,19 +74,22 @@ const catName = (id) => categories.find((c) => c.id === id)?.name || '';
 
 function card(p) {
   const sale = p.compare_at_price && Number(p.compare_at_price) > Number(p.price);
-  const soldOut = !p.made_to_order && p.stock <= 0;
+  const sold = soldOut(p);
   return `
   <article class="card">
     <a href="#/produto/${esc(p.slug)}" class="card-img">
       <img src="${esc(img(p.images?.[0]))}" alt="${esc(p.name)}" loading="lazy" width="440" height="550">
-      ${soldOut ? '<span class="badge">Sob encomenda</span>' : sale ? '<span class="badge sale">Oferta</span>' : ''}
+      ${sold ? '<span class="badge">Vendida</span>' : sale ? '<span class="badge sale">Oferta</span>' : ''}
     </a>
     <a href="#/produto/${esc(p.slug)}" class="card-name">${esc(p.name)}</a>
     <div class="card-meta">
       <span class="price">${sale ? `<span class="price-old">${money(p.compare_at_price)}</span>` : ''}${money(p.price)}</span>
       <span class="card-color">${esc(p.colors?.[0] || '')}</span>
     </div>
-    <a class="card-wa" href="${wa(interestMsg(p))}" target="_blank" rel="noopener">${WA_ICON} Quero esta</a>
+    <div class="card-acts">
+      ${sold ? '<span class="card-buy is-off">Vendida</span>' : `<a class="card-buy" ${buyAttrs(p)}>Quero esta</a>`}
+      <a class="card-custom" href="${wa(customMsg(p))}" target="_blank" rel="noopener">${WA_ICON} Quero personalizar</a>
+    </div>
   </article>`;
 }
 
@@ -123,9 +155,13 @@ function viewHome() {
   </section>
   <section class="section" style="padding-top:0">
     <div class="wrap how">
+      ${payOn() ? `
+      <div class="how-step"><span>1</span><b>Escolha a bolsa</b><p>Gostou de uma peça como está na foto? Toque em “Quero esta”.</p></div>
+      <div class="how-step"><span>2</span><b>Pague com Pix ou cartão</b><p>Frete calculado pelo CEP e pagamento seguro pelo Mercado Pago.</p></div>
+      <div class="how-step"><span>3</span><b>Quer do seu jeito?</b><p>Toque em “Quero personalizar” e combine cor e detalhes com a Raquel no WhatsApp.</p></div>` : `
       <div class="how-step"><span>1</span><b>Escolha a bolsa</b><p>Navegue pela coleção e veja os detalhes de cada peça.</p></div>
       <div class="how-step"><span>2</span><b>Chame no WhatsApp</b><p>Toque em “Quero esta” e a mensagem já vai pronta para a Raquel.</p></div>
-      <div class="how-step"><span>3</span><b>Combine tudo direto</b><p>Cor, prazo, pagamento e entrega, do jeito que for melhor para você.</p></div>
+      <div class="how-step"><span>3</span><b>Combine tudo direto</b><p>Cor, prazo, pagamento e entrega, do jeito que for melhor para você.</p></div>`}
     </div>
   </section>
   <section class="section" style="padding-top:0">
@@ -226,18 +262,20 @@ function viewProduct(slug) {
         <span class="eyebrow">${esc(catName(p.category_id) || 'Telaé')}</span>
         <h1>${esc(p.name)}</h1>
         <div class="pdp-price">${sale ? `<span class="price-old">${money(p.compare_at_price)}</span>` : ''}${money(p.price)}</div>
-        <div class="pdp-installments">Pagamento e entrega combinados direto com a Raquel</div>
+        <div class="pdp-installments">${payOn() ? 'Pix ou cartão de crédito · frete calculado pelo CEP' : 'Pagamento e entrega combinados direto com a Raquel'}</div>
         <p class="pdp-desc">${esc(p.description)}</p>
         ${p.colors?.length > 1 ? `<div class="opt-label">Cor</div><div class="chips" id="colorChips">${p.colors.map((c, i) => `<button class="chip ${i ? '' : 'active'}" data-color="${esc(c)}">${esc(c)}</button>`).join('')}</div>` : p.colors?.[0] ? `<div class="opt-label">Cor: <b style="color:var(--ink)">${esc(p.colors[0])}</b></div>` : ''}
         <div class="buy-row">
-          <a class="btn btn-wa" id="waBtn" target="_blank" rel="noopener" href="${wa(interestMsg(p, color))}">${WA_ICON} Quero esta bolsa</a>
-          <a class="btn btn-ghost" target="_blank" rel="noopener" href="${wa(`Olá! Gostei da ${p.name} e queria em outra cor 🎨\n${productUrl(p)}`)}">Quero em outra cor</a>
+          ${soldOut(p) ? '<span class="btn is-off">Vendida</span>' : `<a class="btn" id="buyBtn" ${buyAttrs(p, color)}>Quero esta</a>`}
+          <a class="btn btn-ghost btn-custom" target="_blank" rel="noopener" href="${wa(customMsg(p))}">${WA_ICON} Quero personalizar</a>
         </div>
-        <div class="note">${icons.chat}<div>Ao tocar no botão, o WhatsApp abre com a mensagem pronta. É só enviar e a Raquel responde com disponibilidade, prazo e formas de pagamento.</div></div>
+        <div class="note">${icons.chat}<div>${payOn()
+          ? '<b>Quero esta:</b> você leva a bolsa como está na foto e paga com Pix ou cartão. <b>Quero personalizar:</b> abre o WhatsApp da Raquel para combinar cor, tamanho e detalhes.'
+          : 'Ao tocar no botão, o WhatsApp abre com a mensagem pronta. É só enviar e a Raquel responde com disponibilidade, prazo e formas de pagamento.'}</div></div>
         <div class="note" style="margin-top:0">${icons.clock}<div>${p.made_to_order ? `<b>Feita sob encomenda.</b> Produção em até ${p.production_days || 15} dias úteis + envio.` : `<b>Pronta entrega.</b>`}</div></div>
         <details class="acc" open><summary>Detalhes da peça</summary><p>${esc(p.details || 'Bolsa tecida à mão em tela, com fio de alta resistência, acabamento impermeabilizado e ferragens douradas. Cada peça é única: pequenas variações fazem parte do trabalho artesanal.')}</p></details>
         <details class="acc"><summary>Cuidados</summary><p>Limpe com pano úmido e sabão neutro, sem esfregar. Seque à sombra. Guarde com enchimento de papel para manter o formato e longe de umidade.</p></details>
-        <details class="acc"><summary>Entrega</summary><p>Enviamos para todo o Brasil ou você retira em ${esc(S.city || 'Bom Despacho - MG')}. Frete, prazo e pagamento são combinados pelo WhatsApp.</p></details>
+        <details class="acc"><summary>Entrega</summary><p>Enviamos para todo o Brasil ou você retira em ${esc(S.city || 'Bom Despacho - MG')}. ${payOn() ? 'O frete e o prazo aparecem ao digitar o CEP na hora de finalizar.' : 'Frete, prazo e pagamento são combinados pelo WhatsApp.'}</p></details>
       </div>
     </div>
     ${related.length ? `<section class="section" style="padding-top:24px"><div class="section-head"><h2>Você também vai amar</h2></div><div class="grid">${related.map(card).join('')}</div></section>` : ''}
@@ -248,12 +286,13 @@ function viewProduct(slug) {
     $$('.thumbs button').forEach((x) => x.classList.toggle('active', x === b));
   }));
 
-  const bar = mobileBar(`<div class="mb-price"><small>${esc(p.name)}</small><b>${money(p.price)}</b></div><a class="btn btn-wa" target="_blank" rel="noopener" href="${wa(interestMsg(p, color))}">${WA_ICON} Quero esta</a>`);
+  const bar = mobileBar(`<div class="mb-price"><small>${esc(p.name)}</small><b>${money(p.price)}</b></div>${soldOut(p)
+    ? `<a class="btn btn-wa" target="_blank" rel="noopener" href="${wa(customMsg(p))}">${WA_ICON} Personalizar</a>`
+    : `<a class="btn" id="mbBuy" ${buyAttrs(p, color)}>Quero esta</a>`}`);
   $$('#colorChips .chip').forEach((b) => b.addEventListener('click', () => {
     color = b.dataset.color;
     $$('#colorChips .chip').forEach((x) => x.classList.toggle('active', x === b));
-    const href = wa(interestMsg(p, color));
-    $('#waBtn').href = href; $('a', bar).href = href;
+    setBuy($('#buyBtn'), p, color); setBuy($('#mbBuy', bar), p, color);
   }));
 }
 
@@ -312,7 +351,9 @@ function viewPolicies() {
     <span class="eyebrow">Ajuda</span>
     <h1>Como comprar e cuidados</h1>
     <h2>Como comprar</h2>
-    <p>Escolha a bolsa e toque em <b>“Quero esta”</b>. O WhatsApp abre com a mensagem pronta para a Raquel, que responde com disponibilidade, prazo, frete e formas de pagamento.</p>
+    ${payOn()
+      ? '<p>Gostou de uma bolsa como está na foto? Toque em <b>“Quero esta”</b>, informe seu CEP para ver o frete e pague com <b>Pix ou cartão de crédito</b> pelo Mercado Pago, em ambiente seguro. A confirmação aparece na hora.</p><p>Quer em outra cor, tamanho ou com algum detalhe diferente? Toque em <b>“Quero personalizar”</b> e combine tudo com a Raquel pelo WhatsApp.</p>'
+      : '<p>Escolha a bolsa e toque em <b>“Quero esta”</b>. O WhatsApp abre com a mensagem pronta para a Raquel, que responde com disponibilidade, prazo, frete e formas de pagamento.</p>'}
     <h2>Produção e prazos</h2>
     <p>${esc(S.production_note || 'Cada peça é tecida à mão. O prazo de produção é confirmado pelo WhatsApp.')}</p>
     <h2>Entrega</h2>
@@ -321,6 +362,226 @@ function viewPolicies() {
     <ul><li>Limpe com pano úmido e sabão neutro, sem esfregar.</li><li>Seque à sombra, nunca no sol forte ou secador.</li><li>Guarde com enchimento de papel para manter o formato.</li><li>Evite contato com perfumes e produtos químicos.</li></ul>
     <div class="hero-cta"><a class="btn btn-wa" href="${wa('Olá! Vim pelo site da Telaé e tenho uma dúvida 💛')}" target="_blank" rel="noopener">${WA_ICON} Falar no WhatsApp</a></div>
   </div>`;
+}
+
+/* ---------------- Finalizar compra (Mercado Pago + frete) ---------------- */
+function viewBuy(slug, q) {
+  const p = products.find((x) => x.slug === slug);
+  if (!p) { app.innerHTML = `<div class="wrap empty"><h2>Bolsa não encontrada</h2><a class="btn" href="#/loja">Voltar à loja</a></div>`; return; }
+  if (!payOn() || soldOut(p)) { location.replace(`#/produto/${p.slug}`); return; }
+  document.title = `Finalizar compra — ${p.name}`;
+  const colors = p.colors || [];
+  let color = colors.includes(q.get('cor')) ? q.get('cor') : (colors[0] || '');
+  const saved = local.get('telae_buyer') || {};
+  const a0 = saved.address || {};
+  const pickupOn = S.pickup_enabled !== false;
+  let options = pickupOn ? [{ id: 'retirada', name: `Retirar em ${S.city || 'Bom Despacho - MG'}`, company: '', price: 0, days: null, method: 'retirada' }] : [];
+  let chosen = null;
+  let quotedCep = '';
+  const prodNote = p.made_to_order ? `Feita sob encomenda: produção em até ${p.production_days || 15} dias úteis antes do envio.` : 'Pronta entrega: a peça da foto.';
+
+  app.innerHTML = `
+  <div class="wrap">
+    <div class="crumbs"><a href="#/produto/${esc(p.slug)}">← Voltar para a bolsa</a></div>
+    <div class="checkout">
+      <form id="coForm" novalidate>
+        <h1 style="font-size:clamp(2rem,4vw,2.8rem)">Finalizar compra</h1>
+        <div class="panel">
+          <h3><span class="step-n">1</span> Seus dados</h3>
+          <div class="field"><label for="coName">Nome completo</label><input class="input" id="coName" autocomplete="name" value="${esc(saved.name || '')}" required></div>
+          <div class="grid-2">
+            <div class="field"><label for="coEmail">E-mail <span class="muted">(recibo do pagamento)</span></label><input class="input" id="coEmail" type="email" autocomplete="email" inputmode="email" value="${esc(saved.email || '')}" required></div>
+            <div class="field"><label for="coPhone">WhatsApp com DDD</label><input class="input" id="coPhone" type="tel" autocomplete="tel" inputmode="tel" placeholder="(37) 99999-9999" value="${esc(saved.phone || '')}" required></div>
+          </div>
+        </div>
+        <div class="panel">
+          <h3><span class="step-n">2</span> Entrega</h3>
+          <div class="field"><label for="coCep">CEP</label>
+            <div class="coupon-row" style="margin:0"><input class="input" id="coCep" inputmode="numeric" autocomplete="postal-code" placeholder="00000-000" maxlength="9" value="${esc(a0.cep || '')}"><button type="button" class="btn btn-ghost" id="cepBtn">Calcular frete</button></div>
+            <a class="link" style="font-size:.8rem" href="https://buscacepinter.correios.com.br/app/endereco/index.php" target="_blank" rel="noopener">Não sei meu CEP</a>
+          </div>
+          <div id="shipOpts"></div>
+          <div id="shipErr" class="err" hidden></div>
+          <div id="addrBox" hidden>
+            <div class="field"><label for="coStreet">Rua / avenida</label><input class="input" id="coStreet" autocomplete="address-line1" value="${esc(a0.street || '')}"></div>
+            <div class="grid-2">
+              <div class="field"><label for="coNum">Número</label><input class="input" id="coNum" inputmode="numeric" value="${esc(a0.number || '')}"></div>
+              <div class="field"><label for="coComp">Complemento <span class="muted">(opcional)</span></label><input class="input" id="coComp" autocomplete="address-line2" value="${esc(a0.complement || '')}"></div>
+            </div>
+            <div class="field"><label for="coDist">Bairro</label><input class="input" id="coDist" value="${esc(a0.district || '')}"></div>
+            <div class="grid-2">
+              <div class="field"><label for="coCity">Cidade</label><input class="input" id="coCity" autocomplete="address-level2" value="${esc(a0.city || '')}"></div>
+              <div class="field"><label for="coUf">Estado (UF)</label><input class="input" id="coUf" maxlength="2" autocomplete="address-level1" style="text-transform:uppercase" value="${esc(a0.uf || '')}"></div>
+            </div>
+          </div>
+        </div>
+        <div class="panel">
+          <h3><span class="step-n">3</span> Observação <span class="muted" style="font:400 .85rem var(--sans)">(opcional)</span></h3>
+          <textarea class="input" id="coNotes" placeholder="Ex.: é para presente"></textarea>
+        </div>
+      </form>
+      <aside class="summary">
+        <div class="panel">
+          <div class="line-item" style="grid-template-columns:76px 1fr;border:0;padding-top:0">
+            <img src="${esc(img(p.images?.[0]))}" alt="${esc(p.name)}">
+            <div><div class="name">${esc(p.name)}</div><div class="sub">${esc(prodNote)}</div></div>
+          </div>
+          ${colors.length > 1 ? `<div class="opt-label" style="margin-top:4px">Cor</div><div class="chips" id="coColors" style="margin-bottom:14px">${colors.map((c) => `<button type="button" class="chip ${c === color ? 'active' : ''}" data-color="${esc(c)}">${esc(c)}</button>`).join('')}</div>` : ''}
+          <div class="sum-row"><span>Bolsa</span><span>${money(p.price)}</span></div>
+          <div class="sum-row"><span>Frete</span><span id="sumShip" class="muted">informe o CEP</span></div>
+          <div class="sum-row total"><span>Total</span><span id="sumTotal">${money(p.price)}</span></div>
+          <button type="button" class="btn btn-block" id="payBtn" style="width:100%;margin-top:16px">Pagar com Pix ou cartão</button>
+          <div id="payErr" class="err" hidden></div>
+          <p class="muted" style="font-size:.8rem;margin:12px 0 0;text-align:center">🔒 Pagamento seguro pelo Mercado Pago. Pix aprovado na hora.</p>
+          <p style="font-size:.85rem;margin:14px 0 0;text-align:center">Quer mudar algum detalhe? <a class="link" target="_blank" rel="noopener" href="${wa(customMsg(p))}">Personalize pelo WhatsApp</a></p>
+        </div>
+      </aside>
+    </div>
+  </div>`;
+
+  const bar = mobileBar(`<div class="mb-price"><small>Total</small><b id="mbTotal">${money(p.price)}</b></div><button class="btn" id="mbPay">Pagar</button>`);
+
+  const total = () => Number(p.price) + (chosen ? chosen.price : 0);
+  const syncSummary = () => {
+    $('#sumShip').textContent = chosen ? (chosen.price ? money(chosen.price) : 'grátis') : 'informe o CEP';
+    $('#sumShip').classList.toggle('muted', !chosen);
+    $('#sumTotal').textContent = money(total());
+    $('#mbTotal', bar).textContent = money(total());
+    $('#addrBox').hidden = !(chosen && chosen.method === 'envio');
+  };
+  const daysTxt = (o) => {
+    if (o.method === 'retirada') return p.made_to_order ? `Combine a retirada com a Raquel quando a bolsa ficar pronta` : 'Combine o dia da retirada pelo WhatsApp';
+    const d = o.days ? `${o.days} ${o.days === 1 ? 'dia útil' : 'dias úteis'} de entrega` : 'prazo informado após o envio';
+    return p.made_to_order ? `${d} + produção` : d;
+  };
+  const renderOpts = () => {
+    const box = $('#shipOpts');
+    box.innerHTML = options.map((o) => `
+      <label class="radio-card"><input type="radio" name="ship" value="${esc(o.id)}" ${chosen?.id === o.id ? 'checked' : ''}>
+        <div style="flex:1"><b>${esc([o.company, o.name].filter(Boolean).join(' · '))}</b><span>${esc(daysTxt(o))}</span></div>
+        <b>${o.price ? money(o.price) : 'Grátis'}</b></label>`).join('');
+    $$('input[name=ship]', box).forEach((r) => r.onchange = () => { chosen = options.find((o) => o.id === r.value); syncSummary(); });
+  };
+  renderOpts();
+
+  const cepIn = $('#coCep');
+  const fmtCep = (v) => { const d = onlyDigits(v).slice(0, 8); return d.length > 5 ? `${d.slice(0, 5)}-${d.slice(5)}` : d; };
+  const calc = async () => {
+    const cep = onlyDigits(cepIn.value);
+    const err = $('#shipErr'); err.hidden = true;
+    if (cep.length !== 8) { err.textContent = 'Digite um CEP com 8 números.'; err.hidden = false; return; }
+    if (cep === quotedCep) return;
+    quotedCep = cep;
+    const btn = $('#cepBtn'); btn.disabled = true; btn.textContent = 'Calculando…';
+    fetch(`https://viacep.com.br/ws/${cep}/json/`).then((r) => r.json()).then((v) => {
+      if (!v || v.erro) return;
+      if (!$('#coStreet').value || a0.cep !== cep) $('#coStreet').value = v.logradouro || '';
+      if (!$('#coDist').value || a0.cep !== cep) $('#coDist').value = v.bairro || '';
+      $('#coCity').value = v.localidade || ''; $('#coUf').value = v.uf || '';
+    }).catch(() => {});
+    try {
+      const d = await api('quote', { slug: p.slug, cep });
+      options = d.options || [];
+      const keep = chosen && options.find((o) => o.id === chosen.id);
+      chosen = keep || options.find((o) => o.method === 'envio') || null;
+      renderOpts(); syncSummary();
+      if (chosen?.method === 'envio' && !$('#coNum').value) setTimeout(() => $('#coNum').focus(), 50);
+    } catch (e) {
+      quotedCep = '';
+      err.textContent = e.message; err.hidden = false;
+    } finally { btn.disabled = false; btn.textContent = 'Calcular frete'; }
+  };
+  cepIn.addEventListener('input', () => { cepIn.value = fmtCep(cepIn.value); if (onlyDigits(cepIn.value).length === 8) calc(); });
+  $('#cepBtn').onclick = calc;
+  if (onlyDigits(cepIn.value).length === 8) calc();
+
+  $$('#coColors .chip').forEach((b) => b.onclick = () => {
+    color = b.dataset.color;
+    $$('#coColors .chip').forEach((x) => x.classList.toggle('active', x === b));
+  });
+
+  const pay = async () => {
+    const err = $('#payErr'); err.hidden = true;
+    const fail = (msg, el) => { err.textContent = msg; err.hidden = false; if (el) { el.focus(); el.scrollIntoView({ block: 'center', behavior: 'smooth' }); } };
+    const name = $('#coName').value.trim(); const email = $('#coEmail').value.trim(); const phone = $('#coPhone').value.trim();
+    if (name.split(/\s+/).length < 2) return fail('Informe seu nome completo.', $('#coName'));
+    if (!/^\S+@\S+\.\S+$/.test(email)) return fail('Informe um e-mail válido.', $('#coEmail'));
+    if (onlyDigits(phone).length < 10) return fail('Informe seu WhatsApp com DDD.', $('#coPhone'));
+    if (!chosen) return fail(options.length ? 'Escolha a forma de entrega.' : 'Digite seu CEP para calcular o frete.', cepIn);
+    const address = {
+      cep: onlyDigits(cepIn.value), street: $('#coStreet').value.trim(), number: $('#coNum').value.trim(), complement: $('#coComp').value.trim(),
+      district: $('#coDist').value.trim(), city: $('#coCity').value.trim(), uf: $('#coUf').value.trim().toUpperCase(),
+    };
+    if (chosen.method === 'envio') {
+      for (const [k, id, label] of [['street', '#coStreet', 'a rua'], ['number', '#coNum', 'o número'], ['district', '#coDist', 'o bairro'], ['city', '#coCity', 'a cidade']]) {
+        if (!address[k]) return fail(`Informe ${label} do endereço de entrega.`, $(id));
+      }
+      if (address.uf.length !== 2) return fail('Informe o estado (UF) com 2 letras.', $('#coUf'));
+    }
+    local.set('telae_buyer', { name, email, phone, address: chosen.method === 'envio' ? address : a0 });
+    const btns = [$('#payBtn'), $('#mbPay', bar)];
+    btns.forEach((b) => { b.disabled = true; b.textContent = 'Abrindo pagamento…'; });
+    try {
+      const d = await api('checkout', {
+        slug: p.slug, color, customer: { name, email, phone }, cep: address.cep,
+        shipping_id: chosen.id, address, notes: $('#coNotes').value.trim(),
+      });
+      location.href = d.url;
+    } catch (e) {
+      fail(e.message);
+      btns.forEach((b, i) => { b.disabled = false; b.textContent = i ? 'Pagar' : 'Pagar com Pix ou cartão'; });
+      if (/frete/i.test(e.message)) { quotedCep = ''; calc(); }
+    }
+  };
+  $('#payBtn').onclick = pay;
+  $('#mbPay', bar).onclick = pay;
+}
+
+/* ---------------- Retorno do pagamento ---------------- */
+async function viewOrder(code, q) {
+  document.title = `Pedido ${code} — Telaé`;
+  app.innerHTML = `<div class="wrap done"><div class="loader">Confirmando seu pedido…</div></div>`;
+  let tries = 0;
+  const load = async (pid) => {
+    let o;
+    try { o = (await api('sync', { code, payment_id: pid || '' })).order; } catch (e) {
+      app.innerHTML = `<div class="wrap done"><h1>Pedido não encontrado</h1><p class="muted">${esc(e.message)}</p><a class="btn" href="#/loja">Voltar à loja</a></div>`;
+      clearInterval(pollTimer); return;
+    }
+    const paid = ['pago', 'em_producao', 'enviado', 'entregue'].includes(o.status);
+    const rejected = !paid && ['rejected', 'cancelled'].includes(o.mp_status);
+    const it = o.items?.[0] || {};
+    const waMsg = `Olá, Raquel! Fiz o pedido ${o.code} no site (${it.name || 'bolsa'}) 💛`;
+    const head = paid
+      ? `<div class="check"><svg viewBox="0 0 24 24"><path d="M5 12.5 10 17 19 7"/></svg></div><h1>Pagamento aprovado!</h1><p>Obrigada${o.first_name ? `, ${esc(o.first_name)}` : ''}! Sua bolsa está garantida. A Raquel vai falar com você pelo WhatsApp sobre ${o.shipping?.method === 'retirada' ? 'a retirada' : 'o envio'}.</p>`
+      : rejected
+        ? `<h1>Pagamento não aprovado</h1><p class="muted">Nada foi cobrado. Você pode tentar de novo com outro cartão ou com Pix.</p>`
+        : `<h1>Aguardando pagamento</h1><p class="muted">Se você escolheu Pix, conclua o pagamento no app do seu banco. Assim que ele cair, esta página confirma sozinha.</p>`;
+    app.innerHTML = `
+    <div class="wrap done">
+      ${head}
+      <div class="code-pill">${esc(o.code)}</div>
+      <div class="panel" style="text-align:left">
+        ${(o.items || []).map((i) => `<div class="line-item" style="grid-template-columns:64px 1fr auto;border:0;padding:0 0 12px"><img src="${esc(img(i.image))}" alt="" style="width:64px"><div><div class="name">${esc(i.name)}</div><div class="sub">${esc(i.color || '')}${i.made_to_order ? ` · produção em até ${Number(i.production_days) || 15} dias úteis` : ''}</div></div><div>${money(i.price)}</div></div>`).join('')}
+        <div class="sum-row"><span>${o.shipping?.method === 'retirada' ? 'Retirada' : `Frete${o.shipping?.service ? ` (${esc(o.shipping.service)})` : ''}`}</span><span>${Number(o.shipping_fee) ? money(o.shipping_fee) : 'grátis'}</span></div>
+        <div class="sum-row total"><span>Total</span><span>${money(o.total)}</span></div>
+      </div>
+      <div class="hero-cta" style="justify-content:center">
+        ${rejected && it.slug ? `<a class="btn" href="#/comprar/${esc(it.slug)}">Tentar novamente</a>` : ''}
+        ${!paid && !rejected ? '<button class="btn btn-ghost" id="reload">Já paguei, atualizar</button>' : ''}
+        <a class="btn btn-wa" href="${wa(waMsg)}" target="_blank" rel="noopener">${WA_ICON} Falar com a Raquel</a>
+      </div>
+    </div>`;
+    $('#reload')?.addEventListener('click', () => load());
+    if (paid || rejected) clearInterval(pollTimer);
+  };
+  await load(q.get('pid'));
+  clearInterval(pollTimer);
+  pollTimer = setInterval(() => {
+    if (++tries > 40 || !location.hash.startsWith(`#/pedido/${code}`)) return clearInterval(pollTimer);
+    if (!$('#reload')) return clearInterval(pollTimer);
+    load();
+  }, 8000);
 }
 
 /* ---------------- Roteador ---------------- */
@@ -332,11 +593,14 @@ async function route() {
   const parts = path.split('/').filter(Boolean);
   removeMobileBar();
   closeNav();
+  clearInterval(pollTimer);
   document.title = 'Telaé — Bolsas artesanais em tela';
   $$('.nav a').forEach((a) => a.classList.toggle('active', a.getAttribute('href') === `#${raw}` || (parts[0] && a.getAttribute('href') === `#/${parts[0]}`)));
   switch (parts[0]) {
     case 'loja': viewShop(q); break;
     case 'produto': viewProduct(decodeURIComponent(parts[1] || '')); break;
+    case 'comprar': viewBuy(decodeURIComponent(parts[1] || ''), q); break;
+    case 'pedido': viewOrder(decodeURIComponent(parts[1] || ''), q); break;
     case 'sobre': viewAbout(); break;
     case 'encomendas': viewCustom(); break;
     case 'politicas': viewPolicies(); break;
@@ -355,6 +619,15 @@ function openNav() {
 function closeNav() { $('#nav').classList.remove('open'); $('.nav-backdrop')?.remove(); document.body.style.overflow = ''; }
 
 /* ---------------- Init ---------------- */
+// Volta do Mercado Pago: ?pedido=CODE&payment_id=... → #/pedido/CODE
+{
+  const sp = new URLSearchParams(location.search);
+  const code = sp.get('pedido');
+  if (code) {
+    const pid = sp.get('payment_id') || sp.get('collection_id') || '';
+    history.replaceState(null, '', `${location.pathname}#/pedido/${encodeURIComponent(code)}${/^\d+$/.test(pid) ? `?pid=${pid}` : ''}`);
+  }
+}
 app.innerHTML = '<div class="loader">Carregando…</div>';
 dataReady = loadData().catch((e) => { console.error(e); app.innerHTML = '<div class="wrap empty">Não foi possível carregar a loja. Tente novamente em instantes.</div>'; });
 window.addEventListener('hashchange', route);

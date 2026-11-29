@@ -45,8 +45,8 @@ export const STATUS = {
   cancelado: 'Cancelado',
 };
 
-export const SHIPPING = { retirada: 'Retirada', envio: 'Envio pelos Correios', combinar: 'Combinar pelo WhatsApp' };
-export const PAYMENT = { pix: 'Pix', cartao_link: 'Cartão (link de pagamento)', combinar: 'Combinar pelo WhatsApp' };
+export const SHIPPING = { retirada: 'Retirada', envio: 'Envio', combinar: 'Combinar pelo WhatsApp' };
+export const PAYMENT = { pix: 'Pix', credit_card: 'Cartão de crédito', debit_card: 'Cartão de débito', account_money: 'Saldo Mercado Pago', mercadopago: 'Mercado Pago (aguardando)', cartao_link: 'Cartão (link de pagamento)', combinar: 'Combinar pelo WhatsApp' };
 
 let settingsCache;
 export async function getSettings(force = false) {

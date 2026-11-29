@@ -328,3 +328,23 @@ details.acc p { margin: 10px 0 0; color: var(--ink-2); font-size: .95rem; }
   .how-step span { grid-row: span 2; margin: 0; }
   .card-wa { padding: 8px 10px; font-size: .8rem; }
 }
+
+/* Compra pelo site + personalizar */
+.card-acts { display: grid; gap: 6px; margin-top: auto; padding-top: 4px; }
+.card-buy { display: flex; align-items: center; justify-content: center; padding: 10px 12px; border-radius: 999px; background: var(--ink); border: 1px solid var(--ink); color: #F6EEE2; font-size: .88rem; font-weight: 500; letter-spacing: .03em; transition: background .2s; }
+.card-buy:hover { background: var(--ink-2); }
+.card-custom { display: flex; align-items: center; justify-content: center; gap: 6px; padding: 8px 10px; border-radius: 999px; border: 1px solid #1F7A4D; color: #1F7A4D; font-size: .82rem; font-weight: 500; transition: background .2s, color .2s; }
+.card-custom:hover { background: #1F7A4D; color: #fff; }
+.card-custom svg { flex: none; width: 15px; height: 15px; }
+.is-off, .card-buy.is-off { background: var(--sand) !important; border-color: var(--line) !important; color: var(--muted) !important; cursor: default; }
+.btn-custom { border-color: #1F7A4D; color: #1F7A4D; }
+.btn-custom:hover { background: #1F7A4D; color: #fff; }
+.btn-custom svg { flex: none; }
+.radio-card > b { white-space: nowrap; margin-top: 2px; }
+.radio-card div b { font-weight: 500; }
+@media (max-width: 760px) {
+  .card-buy { padding: 9px 8px; font-size: .82rem; }
+  .card-custom { padding: 7px 6px; font-size: .74rem; gap: 4px; }
+  .card-custom svg { width: 13px; height: 13px; }
+  .buy-row .btn-custom { flex-basis: 100%; }
+}

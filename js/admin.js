@@ -26,8 +26,9 @@ const ico = (n) => `<svg viewBox="0 0 24 24">${I[n]}</svg>`;
 
 const TABS = [
   { id: 'painel', label: 'Painel', icon: 'home', mobile: true },
+  { id: 'pedidos', label: 'Pedidos', icon: 'bag', mobile: true },
   { id: 'produtos', label: 'Produtos', icon: 'box', mobile: true },
-  { id: 'categorias', label: 'Categorias', icon: 'folder', mobile: true },
+  { id: 'categorias', label: 'Categorias', icon: 'folder' },
   { id: 'config', label: 'Loja', icon: 'gear', mobile: true },
   { id: 'admins', label: 'Admins', icon: 'user' },
   { id: 'mais', label: 'Mais', icon: 'more', mobileOnly: true },
@@ -144,14 +145,14 @@ function shell() {
 
 function go(t) {
   tab = t; history.replaceState(null, '', `#${t}`);
-  $$('.tab').forEach((b) => b.classList.toggle('active', b.dataset.tab === t || (t !== 'mais' && b.dataset.tab === 'mais' && ['admins'].includes(t) && matchMedia('(max-width:860px)').matches)));
+  $$('.tab').forEach((b) => b.classList.toggle('active', b.dataset.tab === t || (t !== 'mais' && b.dataset.tab === 'mais' && ['admins', 'categorias'].includes(t) && matchMedia('(max-width:860px)').matches)));
   const views = { painel: vDash, pedidos: vOrders, produtos: vProducts, categorias: vCats, cupons: vCoupons, config: vSettings, admins: vAdmins, mais: vMore };
   (views[t] || vDash)();
   window.scrollTo(0, 0);
 }
 
 async function refreshPending() {
-  const { count } = await sb.from('orders').select('id', { count: 'exact', head: true }).in('status', ['novo', 'aguardando_pagamento']);
+  const { count } = await sb.from('orders').select('id', { count: 'exact', head: true }).eq('status', 'pago');
   pendingCount = count || 0;
   const p = $('#pendPill'); if (p) { p.textContent = pendingCount; p.hidden = !pendingCount; }
 }
@@ -159,27 +160,40 @@ async function refreshPending() {
 /* ---------------- Painel ---------------- */
 async function vDash() {
   const m = $('#main');
-  const { data } = await sb.from('products').select('id,name,slug,price,active,featured,images').order('sort');
+  const [{ data }, ord] = await Promise.all([
+    sb.from('products').select('id,name,slug,price,active,featured,images').order('sort'),
+    sb.from('orders').select('*').neq('status', 'aguardando_pagamento').neq('status', 'cancelado').order('created_at', { ascending: false }).limit(300),
+  ]);
   const prods = data || [];
   const active = prods.filter((p) => p.active);
+  const orders = ord.data || [];
+  const since = new Date(); since.setDate(1); since.setHours(0, 0, 0, 0);
+  const monthSales = orders.filter((o) => new Date(o.paid_at || o.created_at) >= since).reduce((t, o) => t + Number(o.total), 0);
+  const toShip = orders.filter((o) => ['pago', 'em_producao'].includes(o.status));
+  const payOn = settings.mp_enabled === true;
   m.innerHTML = `
   <div class="top"><h1>Olá! 👋</h1><a class="btn btn-sm btn-ghost" href="${SITE}" target="_blank" rel="noopener">Ver loja</a></div>
+  ${payOn ? '' : `<div class="box" style="border-color:var(--gold)"><h3>Ative as vendas pelo site</h3><p class="muted" style="margin:0 0 12px">Conecte o Mercado Pago (Pix e cartão) e o Melhor Envio (frete automático) em <b>Loja → Vendas pelo site</b>. Enquanto isso, o botão “Quero esta” continua abrindo o WhatsApp.</p><button class="btn btn-sm" data-go="config">Configurar agora</button></div>`}
   <div class="stats">
+    <div class="stat"><span>Vendas no mês</span><b>${money(monthSales)}</b></div>
+    <div class="stat"><span>Para preparar/enviar</span><b>${toShip.length}</b></div>
     <div class="stat"><span>Bolsas na loja</span><b>${active.length}</b></div>
-    <div class="stat"><span>Ocultas</span><b>${prods.length - active.length}</b></div>
     <div class="stat"><span>Em destaque</span><b>${active.filter((p) => p.featured).length}</b></div>
-    <div class="stat"><span>Categorias</span><b>${categories.length}</b></div>
   </div>
+  ${toShip.length ? `<div class="box"><h3>Pedidos pagos para preparar</h3>${ordersList(toShip.slice(0, 8))}</div>` : ''}
   <div class="box"><h3>Atalhos</h3><div style="display:flex;gap:10px;flex-wrap:wrap">
     <button class="btn btn-sm" id="newProd">+ Nova bolsa</button>
     <button class="btn btn-sm btn-ghost" data-go="produtos">Editar preços e fotos</button>
     <button class="btn btn-sm btn-ghost" data-go="config">WhatsApp e textos</button>
   </div>
-  <p class="note" style="margin-bottom:0">As clientes não compram pelo site: o botão “Quero esta” abre o WhatsApp ${esc(settings.whatsapp || '')} com a mensagem “Olá! Gostei da Bolsa…”. Pagamento e entrega são combinados na conversa.</p></div>
+  <p class="note" style="margin-bottom:0">${payOn
+    ? '“Quero esta” leva a cliente ao pagamento (Pix ou cartão) com frete calculado pelo CEP; o pedido aparece aqui já pago. “Quero personalizar” abre o seu WhatsApp.'
+    : `Pagamento online desligado: “Quero esta” e “Quero personalizar” abrem o WhatsApp ${esc(settings.whatsapp || '')}.`}</p></div>
   <div class="box"><h3>Vitrine</h3><div class="list-cards" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr))">${active.slice(0, 8).map((p) => `<div class="lc" data-p="${p.id}"><img class="thumb" src="${esc(img(p.images?.[0]))}" alt=""><div><b>${esc(p.name)}</b><small>${money(p.price)}</small></div><span></span></div>`).join('')}</div></div>`;
   $('#newProd').onclick = () => editProduct(null);
   $$('[data-go]').forEach((b) => b.onclick = () => go(b.dataset.go));
   $$('[data-p]').forEach((r) => r.onclick = () => go('produtos'));
+  bindOrderClicks(toShip);
 }
 
 function ordersList(list) {
@@ -201,7 +215,7 @@ async function vOrders() {
   <div class="top"><h1>Pedidos</h1></div>
   <div class="toolbar">
     <input class="input" id="oq" placeholder="Buscar por código, nome ou telefone" type="search">
-    <select class="input" id="ost" style="flex:0 1 220px"><option value="">Todos os status</option>${Object.entries(STATUS).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select>
+    <select class="input" id="ost" style="flex:0 1 240px"><option value="ativos">Pagos e em andamento</option><option value="">Todos (inclui não pagos)</option>${Object.entries(STATUS).map(([k, v]) => `<option value="${k}">${k === 'aguardando_pagamento' ? 'Não pagos / desistências' : v}</option>`).join('')}</select>
   </div>
   <div class="box" id="olist"><div class="loader">Carregando…</div></div>`;
   const { data, error } = await sb.from('orders').select('*').order('created_at', { ascending: false }).limit(1000);
@@ -210,7 +224,8 @@ async function vOrders() {
   const render = () => {
     const q = $('#oq').value.trim().toLowerCase(); const st = $('#ost').value;
     const qd = onlyDigits(q);
-    const list = orders.filter((o) => (!st || o.status === st) && (!q || o.code.toLowerCase().includes(q) || (o.customer?.name || '').toLowerCase().includes(q) || (qd && onlyDigits(o.customer?.phone).includes(qd))));
+    const okSt = (o) => (st === 'ativos' ? !['aguardando_pagamento', 'cancelado'].includes(o.status) : (!st || o.status === st));
+    const list = orders.filter((o) => okSt(o) && (!q || o.code.toLowerCase().includes(q) || (o.customer?.name || '').toLowerCase().includes(q) || (qd && onlyDigits(o.customer?.phone).includes(qd))));
     $('#olist').innerHTML = ordersList(list);
     bindOrderClicks(orders);
   };
@@ -227,8 +242,8 @@ function openOrder(o) {
     <dt>Cliente</dt><dd>${esc(o.customer?.name)}</dd>
     <dt>WhatsApp</dt><dd><a class="link" href="${waLink(fullPhone(o.customer?.phone), `Olá, ${(o.customer?.name || '').split(' ')[0]}! Aqui é da Telaé, sobre o seu pedido ${o.code} 💛`)}" target="_blank" rel="noopener">${esc(o.customer?.phone)}</a></dd>
     ${o.customer?.email ? `<dt>E-mail</dt><dd>${esc(o.customer.email)}</dd>` : ''}
-    <dt>Entrega</dt><dd>${SHIPPING[o.shipping?.method] || ''}${o.shipping?.method === 'envio' ? `<br>${esc(a.street)}, ${esc(a.number)}${a.complement ? ` - ${esc(a.complement)}` : ''}<br>${esc(a.district)} · ${esc(a.city)}/${esc(a.uf)} · CEP ${esc(a.cep)}` : ''}</dd>
-    <dt>Pagamento</dt><dd>${PAYMENT[o.payment_method] || o.payment_method}</dd>
+    <dt>Entrega</dt><dd>${SHIPPING[o.shipping?.method] || ''}${o.shipping?.service && o.shipping?.method === 'envio' ? ` · <b>${esc(o.shipping.service)}</b>${o.shipping.days ? ` (${o.shipping.days} dias úteis)` : ''}` : ''}${o.shipping?.method === 'envio' ? `<br>${esc(a.street)}, ${esc(a.number)}${a.complement ? ` - ${esc(a.complement)}` : ''}<br>${esc(a.district)} · ${esc(a.city)}/${esc(a.uf)} · CEP ${esc(a.cep)}` : ''}</dd>
+    <dt>Pagamento</dt><dd>${PAYMENT[o.payment_method] || o.payment_method}${o.paid_at ? ` · pago em ${fmtDate(o.paid_at)}` : ''}${o.mp_payment_id ? `<br><small class="muted">Mercado Pago nº ${esc(o.mp_payment_id)}</small>` : ''}</dd>
     ${o.notes ? `<dt>Obs. da cliente</dt><dd>${esc(o.notes)}</dd>` : ''}
   </dl>
   <div class="box" style="margin:16px 0">
@@ -243,7 +258,12 @@ function openOrder(o) {
     <div class="field"><label>Código de rastreio</label><input class="input" id="mTr" value="${esc(o.tracking_code)}"></div>
   </div>
   <div class="field"><label>Anotações internas</label><textarea class="input" id="mNt">${esc(o.admin_notes)}</textarea></div>`;
-  const mm = modal(`Pedido ${esc(o.code)}`, body, `<button class="btn btn-ghost" id="mWa">Avisar cliente</button><button class="btn" id="mSave">Salvar</button>`);
+  const mm = modal(`Pedido ${esc(o.code)}`, body, `${o.shipping?.method === 'envio' ? '<button class="btn btn-ghost" id="mCopy" style="margin-right:auto">Copiar dados da etiqueta</button>' : ''}<button class="btn btn-ghost" id="mWa">Avisar cliente</button><button class="btn" id="mSave">Salvar</button>`);
+  $('#mCopy', mm.el)?.addEventListener('click', async () => {
+    const t = [o.customer?.name, `${a.street}, ${a.number}${a.complement ? ` - ${a.complement}` : ''}`, `${a.district} - ${a.city}/${a.uf}`, `CEP ${a.cep}`,
+      `Tel. ${o.customer?.phone}`, o.customer?.email, o.shipping?.service ? `Serviço escolhido: ${o.shipping.service}` : '', `Valor declarado: ${money(o.subtotal)}`].filter(Boolean).join('\n');
+    try { await navigator.clipboard.writeText(t); toast('Dados copiados. Cole no Melhor Envio para gerar a etiqueta.'); } catch { toast('Não foi possível copiar', 'err'); }
+  });
   $('#mSave', mm.el).onclick = async () => {
     const upd = { status: $('#mSt', mm.el).value, tracking_code: $('#mTr', mm.el).value.trim(), admin_notes: $('#mNt', mm.el).value, updated_at: new Date().toISOString() };
     const { error } = await sb.from('orders').update(upd).eq('id', o.id);
@@ -253,7 +273,7 @@ function openOrder(o) {
   $('#mWa', mm.el).onclick = () => {
     const st = $('#mSt', mm.el).value; const tr = $('#mTr', mm.el).value.trim();
     const msgs = {
-      pago: 'recebemos o seu pagamento! ✨ Sua bolsa já entrou na fila de produção.',
+      pago: 'recebemos o seu pagamento! ✨ Já estou preparando a sua bolsa com todo carinho.',
       em_producao: 'sua bolsa está sendo tecida à mão neste momento 🧵',
       enviado: `sua bolsa foi enviada! 📦${tr ? ` Código de rastreio: ${tr}` : ''}`,
       entregue: 'esperamos que você ame a sua Telaé! 💛 Se puder, marque @telaebolsas quando usar.',
@@ -323,8 +343,8 @@ function editProduct(p) {
   <div class="field"><label for="fDesc">Descrição</label><textarea class="input" id="fDesc">${esc(p.description)}</textarea></div>
   <div class="field"><label for="fDet">Detalhes técnicos <span class="muted">(medidas, materiais — opcional)</span></label><textarea class="input" id="fDet" placeholder="Ex.: 25 x 18 x 8 cm · alça de 60 cm · forro interno">${esc(p.details)}</textarea></div>
   <div class="grid-3">
-    <div class="field"><label class="switch"><input type="checkbox" id="fMto" ${p.made_to_order ? 'checked' : ''}> Sob encomenda</label></div>
-    <div class="field" id="stockF"><label for="fStock">Estoque</label><input class="input" id="fStock" inputmode="numeric" value="${p.stock ?? 0}"></div>
+    <div class="field"><label class="switch"><input type="checkbox" id="fMto" ${p.made_to_order ? 'checked' : ''}> Sob encomenda</label><small class="muted" style="display:block;font-size:.78rem;margin-top:4px">Desmarque para peça pronta (como na foto): ao vender, o estoque baixa sozinho e ela aparece como “Vendida”.</small></div>
+    <div class="field" id="stockF"><label for="fStock">Estoque (peças prontas)</label><input class="input" id="fStock" inputmode="numeric" value="${p.stock ?? 0}"></div>
     <div class="field" id="daysF"><label for="fDays">Prazo de produção (dias úteis)</label><input class="input" id="fDays" inputmode="numeric" value="${p.production_days ?? 15}"></div>
   </div>
   <div class="grid-3">
@@ -332,6 +352,13 @@ function editProduct(p) {
     <div class="field"><label class="switch"><input type="checkbox" id="fFeat" ${p.featured ? 'checked' : ''}> Destaque na home</label></div>
     <div class="field"><label for="fSort">Ordem</label><input class="input" id="fSort" inputmode="numeric" value="${p.sort ?? 0}"></div>
   </div>
+  <details><summary class="muted" style="cursor:pointer;font-size:.88rem">Peso e caixa para o frete <span class="muted">(opcional: em branco usa o padrão da loja)</span></summary>
+    <div class="grid-4" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px;margin-top:8px">
+      <div class="field"><label for="fW">Peso (kg)</label><input class="input" id="fW" inputmode="decimal" placeholder="${esc(settings.pkg_weight ?? 0.8)}" value="${p.weight_kg ?? ''}"></div>
+      <div class="field"><label for="fH">Altura (cm)</label><input class="input" id="fH" inputmode="numeric" placeholder="${esc(settings.pkg_height ?? 15)}" value="${p.height_cm ?? ''}"></div>
+      <div class="field"><label for="fWd">Largura (cm)</label><input class="input" id="fWd" inputmode="numeric" placeholder="${esc(settings.pkg_width ?? 30)}" value="${p.width_cm ?? ''}"></div>
+      <div class="field"><label for="fL">Comprimento (cm)</label><input class="input" id="fL" inputmode="numeric" placeholder="${esc(settings.pkg_length ?? 35)}" value="${p.length_cm ?? ''}"></div>
+    </div></details>
   <details><summary class="muted" style="cursor:pointer;font-size:.88rem">Endereço da página (avançado)</summary><div class="field" style="margin-top:8px"><input class="input" id="fSlug" value="${esc(p.slug)}" placeholder="gerado automaticamente"></div></details>`;
   const mm = modal(isNew ? 'Novo produto' : esc(p.name), body, `${isNew ? '' : '<button class="btn btn-ghost danger" id="fDel" style="margin-right:auto">Excluir</button>'}<button class="btn btn-ghost" data-close>Cancelar</button><button class="btn" id="fSave">Salvar</button>`);
   const el = mm.el;
@@ -381,6 +408,10 @@ function editProduct(p) {
       featured: $('#fFeat', el).checked,
       sort: parseInt($('#fSort', el).value, 10) || 0,
       images,
+      weight_kg: num($('#fW', el).value),
+      height_cm: num($('#fH', el).value) == null ? null : Math.round(num($('#fH', el).value)),
+      width_cm: num($('#fWd', el).value) == null ? null : Math.round(num($('#fWd', el).value)),
+      length_cm: num($('#fL', el).value) == null ? null : Math.round(num($('#fL', el).value)),
       updated_at: new Date().toISOString(),
     };
     const btn = $('#fSave', el); btn.disabled = true;
@@ -465,26 +496,85 @@ const FIELDS = [
     ['hero_title', 'Título da página inicial'], ['hero_subtitle', 'Texto da página inicial', 'textarea'], ['about', 'Texto “Sobre”', 'textarea'],
   ]],
   ['Contato', [['whatsapp', 'WhatsApp da loja (com DDI e DDD, só números. Ex.: 5537991985435)'], ['instagram', 'Instagram (sem @)'], ['email', 'E-mail de contato'], ['city', 'Cidade']]],
-  ['Entrega e prazos', [['production_note', 'Aviso de prazo de produção', 'textarea']]],
+  ['Entrega e prazos', [
+    ['origin_cep', 'CEP de onde as bolsas são enviadas (usado no cálculo do frete)'],
+    ['pickup_enabled', 'Oferecer “Retirar pessoalmente” (grátis) na finalização', 'check'],
+    ['shipping_flat', 'Frete fixo de reserva em R$ (usado só se o Melhor Envio não responder; 0 = desligado)', 'number'],
+    ['production_note', 'Aviso de prazo de produção', 'textarea'],
+  ]],
+  ['Caixa padrão para o frete (vale para bolsas sem medidas próprias)', [
+    ['pkg_weight', 'Peso com embalagem (kg)', 'number'], ['pkg_height', 'Altura da caixa (cm)', 'number'],
+    ['pkg_width', 'Largura da caixa (cm)', 'number'], ['pkg_length', 'Comprimento da caixa (cm)', 'number'],
+  ]],
 ];
+
+const fieldHtml = ([k, l, t]) => {
+  if (t === 'check') return `<div class="field"><label class="switch"><input type="checkbox" id="s_${k}" ${settings[k] !== false ? 'checked' : ''}> ${l}</label></div>`;
+  if (t === 'textarea') return `<div class="field"><label for="s_${k}">${l}</label><textarea class="input" id="s_${k}">${esc(settings[k] ?? '')}</textarea></div>`;
+  return `<div class="field"><label for="s_${k}">${l}</label><input class="input" id="s_${k}" ${t === 'number' ? 'inputmode="decimal"' : ''} value="${esc(settings[k] ?? '')}"></div>`;
+};
+
+async function integrationsBox() {
+  const box = $('#integ');
+  const { data: st, error } = await sb.rpc('secrets_status');
+  if (error) { box.innerHTML = `<p class="err">${esc(error.message)}</p>`; return; }
+  const mp = st?.mp_access_token; const me = st?.me_token;
+  const badge = (x, extra = '') => (x ? `<span class="st st-pago">Conectado${extra}</span> <small class="muted">final …${esc(x.tail)}</small>` : '<span class="st st-cancelado">Não conectado</span>');
+  box.innerHTML = `
+    <h3>Vendas pelo site</h3>
+    <div class="field">
+      <label>Mercado Pago (Pix e cartão) ${badge(mp, mp?.test ? ' · modo teste' : '')}</label>
+      <div class="toolbar"><input class="input" id="mpTok" type="password" autocomplete="off" placeholder="Cole aqui o Access Token de produção (APP_USR-...)"><button type="button" class="btn btn-sm" id="mpSave">Salvar</button>${mp ? '<button type="button" class="btn btn-sm btn-ghost danger" id="mpDel">Desligar</button>' : ''}</div>
+      <small class="muted">Mercado Pago → Seu negócio → Configurações → Credenciais (ou developers.mercadopago.com → Suas integrações → Credenciais de produção).</small>
+    </div>
+    <div class="field" style="margin-bottom:0">
+      <label>Melhor Envio (frete automático) ${badge(me)}</label>
+      <div class="toolbar"><input class="input" id="meTok" type="password" autocomplete="off" placeholder="Cole aqui o token gerado no Melhor Envio"><button type="button" class="btn btn-sm" id="meSave">Salvar</button>${me ? '<button type="button" class="btn btn-sm btn-ghost danger" id="meDel">Desligar</button>' : ''}</div>
+      <small class="muted">Melhor Envio → Integrações → Permissões de acesso → Gerar novo token (marque “Cálculo de fretes”). Preencha também o CEP de envio abaixo.</small>
+    </div>`;
+  const save = async (name, input, msg) => {
+    const v = input ? input.value.trim() : '';
+    if (input && !v) return toast('Cole o token antes de salvar', 'err');
+    if (name === 'mp_access_token' && v && !/^(APP_USR|TEST)-/.test(v)) return toast('Esse não parece um Access Token do Mercado Pago (começa com APP_USR-)', 'err');
+    const { error: er } = await sb.rpc('set_secret', { p_name: name, p_value: v });
+    if (er) return toast(er.message, 'err');
+    settings[name === 'mp_access_token' ? 'mp_enabled' : 'me_enabled'] = !!v;
+    toast(msg); integrationsBox();
+  };
+  $('#mpSave').onclick = () => save('mp_access_token', $('#mpTok'), 'Mercado Pago conectado! O botão “Quero esta” já leva ao pagamento.');
+  $('#meSave').onclick = () => save('me_token', $('#meTok'), 'Melhor Envio conectado! O frete agora é calculado pelo CEP.');
+  $('#mpDel')?.addEventListener('click', async () => { if (await confirmBox('Desligar o pagamento online? O botão “Quero esta” volta a abrir o WhatsApp.', 'Desligar')) save('mp_access_token', null, 'Pagamento online desligado'); });
+  $('#meDel')?.addEventListener('click', async () => { if (await confirmBox('Desligar o frete automático? A loja passa a usar o frete fixo de reserva.', 'Desligar')) save('me_token', null, 'Frete automático desligado'); });
+}
 
 async function vSettings() {
   const { data } = await sb.from('settings').select('data').eq('id', 1).maybeSingle();
   settings = data?.data || {};
   const m = $('#main');
   m.innerHTML = `<div class="top"><h1>Configurações da loja</h1></div>
-  <form id="sForm">${FIELDS.map(([g, fs]) => `<div class="box"><h3>${g}</h3>${fs.map(([k, l, t]) => `<div class="field"><label for="s_${k}">${l}</label>${t === 'textarea' ? `<textarea class="input" id="s_${k}">${esc(settings[k] ?? '')}</textarea>` : `<input class="input" id="s_${k}" ${t === 'number' ? 'inputmode="decimal"' : ''} value="${esc(settings[k] ?? '')}">`}</div>`).join('')}</div>`).join('')}
+  <div class="box" id="integ"><div class="loader">Carregando…</div></div>
+  <form id="sForm">${FIELDS.map(([g, fs]) => `<div class="box"><h3>${g}</h3>${fs.map(fieldHtml).join('')}</div>`).join('')}
   <button class="btn" style="position:sticky;bottom:calc(84px + env(safe-area-inset-bottom));width:100%;max-width:340px">Salvar configurações</button></form>`;
   $('#sForm').addEventListener('submit', async (e) => {
     e.preventDefault();
     const next = { ...settings };
-    FIELDS.forEach(([, fs]) => fs.forEach(([k, , t]) => { const v = $(`#s_${k}`).value.trim(); next[k] = t === 'number' ? (num(v) || 0) : v; }));
+    FIELDS.forEach(([, fs]) => fs.forEach(([k, , t]) => {
+      const el = $(`#s_${k}`);
+      if (t === 'check') { next[k] = el.checked; return; }
+      const v = el.value.trim(); next[k] = t === 'number' ? (num(v) || 0) : v;
+    }));
+    next.origin_cep = onlyDigits(next.origin_cep);
+    if (next.origin_cep && next.origin_cep.length !== 8) return toast('O CEP de envio precisa ter 8 números', 'err');
+    // flags controladas pelos tokens: mantém o valor atual do banco
+    const cur = (await sb.from('settings').select('data').eq('id', 1).maybeSingle()).data?.data || {};
+    next.mp_enabled = cur.mp_enabled === true; next.me_enabled = cur.me_enabled === true;
     next.whatsapp = onlyDigits(next.whatsapp);
     next.instagram = next.instagram.replace('@', '');
     const { error } = await sb.from('settings').upsert({ id: 1, data: next, updated_at: new Date().toISOString() });
     if (error) return toast(error.message, 'err');
     settings = next; toast('Configurações salvas');
   });
+  integrationsBox();
 }
 
 /* ---------------- Admins ---------------- */
@@ -505,6 +595,7 @@ async function vAdmins() {
 function vMore() {
   $('#main').innerHTML = `<div class="top"><h1>Mais</h1></div>
   <div class="list-cards" style="display:grid">
+    <div class="lc" data-go="categorias" style="grid-template-columns:auto 1fr">${ico('folder')}<b>Categorias</b></div>
     <div class="lc" data-go="admins" style="grid-template-columns:auto 1fr">${ico('user')}<b>Administradores</b></div>
     <a class="lc" href="${SITE}" target="_blank" rel="noopener" style="grid-template-columns:auto 1fr">${ico('bag')}<b>Ver a loja</b></a>
     <div class="lc" id="mOut" style="grid-template-columns:auto 1fr">${ico('x')}<b>Sair</b><small style="grid-column:2">${esc(session.user.email)}</small></div>
@@ -524,6 +615,7 @@ async function boot() {
   await Promise.all([loadCats(), sb.from('settings').select('data').eq('id', 1).maybeSingle().then((r) => { settings = r.data?.data || {}; })]);
   shell();
   go(TABS.some((t) => t.id === tab) ? tab : 'painel');
+  refreshPending();
 }
 
 sb.auth.onAuthStateChange((event) => {
