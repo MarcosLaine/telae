@@ -43,7 +43,15 @@ async function getProduct(slug: string) {
 }
 
 /* ---------------- Frete ---------------- */
-type ShipOpt = { id: string; name: string; company: string; price: number; days: number | null; method: 'envio' | 'retirada' };
+// price = o que a cliente paga; label_price = custo da etiqueta (só o servidor e o painel veem)
+type ShipOpt = { id: string; name: string; company: string; price: number; label_price?: number; days: number | null; method: 'envio' | 'retirada' };
+
+// Acréscimo configurado no painel (R$ fixo + % sobre a etiqueta), embutido no frete mostrado à cliente
+function withExtra(label: number, S: Record<string, any>) {
+  const fixed = Math.max(0, Number(S.ship_extra_fixed) || 0);
+  const pct = Math.max(0, Number(S.ship_extra_pct) || 0);
+  return round2(label + fixed + label * pct / 100);
+}
 
 async function shippingOptions(p: any, S: Record<string, any>, cep: string): Promise<ShipOpt[]> {
   const opts: ShipOpt[] = [];
@@ -86,7 +94,8 @@ async function shippingOptions(p: any, S: Record<string, any>, cep: string): Pro
             id: `me:${o.id}`,
             name: String(o.name || ''),
             company: String(o.company?.name || ''),
-            price: round2(Number(o.custom_price ?? o.price)),
+            label_price: round2(Number(o.custom_price ?? o.price)),
+            price: withExtra(round2(Number(o.custom_price ?? o.price)), S),
             days: Number(o.custom_delivery_time ?? o.delivery_time) || null,
             method: 'envio' as const,
           }))
@@ -100,7 +109,8 @@ async function shippingOptions(p: any, S: Record<string, any>, cep: string): Pro
     }
   }
   if (!quoted.length && Number(S.shipping_flat) > 0) {
-    quoted = [{ id: 'flat', name: 'Envio pelos Correios', company: '', price: round2(Number(S.shipping_flat)), days: null, method: 'envio' }];
+    const flat = round2(Number(S.shipping_flat));
+    quoted = [{ id: 'flat', name: 'Envio pelos Correios', company: '', label_price: flat, price: withExtra(flat, S), days: null, method: 'envio' }];
   }
   return opts.concat(quoted);
 }
@@ -113,7 +123,8 @@ async function actionQuote(body: any) {
   if (cep.length === 8 && !options.some((o) => o.method === 'envio')) {
     throw new UserError('Não conseguimos calcular o frete para este CEP agora. Confira o CEP ou fale com a Raquel no WhatsApp.');
   }
-  return { options };
+  // a cliente recebe só o valor final do frete
+  return { options: options.map(({ label_price: _l, ...o }) => o) };
 }
 
 /* ---------------- Checkout ---------------- */
@@ -167,7 +178,10 @@ async function actionCheckout(body: any, req: Request) {
   const { error: insErr } = await sb.from('orders').insert({
     code,
     customer,
-    shipping: { method: ship.method, service: [ship.company, ship.name].filter(Boolean).join(' · '), service_id: ship.id, days: ship.days, address },
+    shipping: {
+      method: ship.method, service: [ship.company, ship.name].filter(Boolean).join(' · '), service_id: ship.id, days: ship.days, address,
+      label_price: ship.label_price ?? 0, extra: round2(ship.price - (ship.label_price ?? 0)),
+    },
     items: [item],
     subtotal: price, discount: 0, shipping_fee: ship.price, total,
     payment_method: 'mercadopago',

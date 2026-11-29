@@ -250,7 +250,8 @@ function openOrder(o) {
     ${o.items.map((i) => `<div class="line-item" style="grid-template-columns:52px 1fr auto;padding:8px 0"><img src="${esc(img(i.image))}" alt="" style="width:52px"><div><div class="name" style="font-size:1rem">${esc(i.name)}</div><div class="sub">${i.qty} × ${money(i.price)}${i.color ? ` · ${esc(i.color)}` : ''}${i.made_to_order ? ' · encomenda' : ''}</div></div><div>${money(i.qty * i.price)}</div></div>`).join('')}
     <div class="sum-row" style="margin-top:10px"><span>Subtotal</span><span>${money(o.subtotal)}</span></div>
     ${Number(o.discount) ? `<div class="sum-row"><span>Desconto ${o.coupon ? `(${esc(o.coupon)})` : ''}</span><span>− ${money(o.discount)}</span></div>` : ''}
-    <div class="sum-row"><span>Frete</span><span>${money(o.shipping_fee)}</span></div>
+    <div class="sum-row"><span>Frete cobrado</span><span>${money(o.shipping_fee)}</span></div>
+    ${o.shipping?.label_price != null && o.shipping?.method === 'envio' ? `<div class="sum-row" style="font-size:.85rem;color:var(--muted);padding-left:12px"><span>↳ Etiqueta (custo do envio)</span><span>${money(o.shipping.label_price)}</span></div><div class="sum-row" style="font-size:.85rem;color:var(--muted);padding-left:12px"><span>↳ Acréscimo da loja</span><span>${money(o.shipping.extra)}</span></div>` : ''}
     <div class="sum-row total"><span>Total</span><span>${money(o.total)}</span></div>
   </div>
   <div class="grid-2">
@@ -499,6 +500,8 @@ const FIELDS = [
   ['Entrega e prazos', [
     ['origin_cep', 'CEP de onde as bolsas são enviadas (usado no cálculo do frete)'],
     ['pickup_enabled', 'Oferecer “Retirar pessoalmente” (grátis) na finalização', 'check'],
+    ['ship_extra_fixed', 'Acréscimo no frete por envio, em R$ (ex.: etiqueta, embalagem). A cliente vê só o frete já somado', 'number'],
+    ['ship_extra_pct', 'Acréscimo no frete em % sobre o valor da etiqueta (ex.: cobrir a taxa do Mercado Pago)', 'number'],
     ['shipping_flat', 'Frete fixo de reserva em R$ (usado só se o Melhor Envio não responder; 0 = desligado)', 'number'],
     ['production_note', 'Aviso de prazo de produção', 'textarea'],
   ]],
