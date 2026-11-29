@@ -383,9 +383,9 @@ function viewBuy(slug, q) {
   app.innerHTML = `
   <div class="wrap">
     <div class="crumbs"><a href="#/produto/${esc(p.slug)}">← Voltar para a bolsa</a></div>
-    <div class="checkout">
+    <h1 style="font-size:clamp(2rem,4vw,2.8rem);margin:18px 0 0">Finalizar compra</h1>
+    <div class="checkout" style="padding-top:18px">
       <form id="coForm" novalidate>
-        <h1 style="font-size:clamp(2rem,4vw,2.8rem)">Finalizar compra</h1>
         <div class="panel">
           <h3><span class="step-n">1</span> Seus dados</h3>
           <div class="field"><label for="coName">Nome completo</label><input class="input" id="coName" autocomplete="name" value="${esc(saved.name || '')}" required></div>
