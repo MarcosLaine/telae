@@ -30,3 +30,8 @@ Pedidos (pagos pelo site, status, rastreio, copiar dados da etiqueta) · Produto
 - Os preços cadastrados inicialmente são **provisórios** — ajuste no painel.
 - No plano grátis, o Supabase pausa o projeto após 7 dias sem nenhum acesso; basta reativar no dashboard.
 - Banco: `supabase/schema.sql`, `supabase/seed.sql`, `supabase/patch-001.sql` e `supabase/patch-002.sql` (vendas pelo site).
+
+## Supabase sempre ativo
+O plano grátis pausa o projeto após 7 dias sem uso. Dois pingues independentes fazem uma consulta real no banco:
+- **GitHub Actions** (`.github/workflows/keepalive.yml`): a cada 2 dias; se falhar, o GitHub avisa por e-mail. Rodar na mão: aba *Actions → Manter Supabase ativo → Run workflow*.
+- **Vercel Cron** (`vercel.json` → `/api/keepalive`): 1x por dia.

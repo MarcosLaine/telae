@@ -1,0 +1,38 @@
+# Mantém o Supabase acordado: o plano grátis pausa o projeto após 7 dias sem uso.
+# Roda a cada 2 dias, faz uma consulta real no banco e falha (GitHub manda e-mail) se algo der errado.
+name: Manter Supabase ativo
+
+on:
+  schedule:
+    - cron: '17 9 */2 * *'
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Consultar o banco
+        run: |
+          URL=https://bxyugzfovhchouqaqyjg.supabase.co
+          KEY=$(curl -fsS https://raw.githubusercontent.com/${{ github.repository }}/main/js/config.js | sed -n "s/.*SUPABASE_ANON_KEY = '\([^']*\)'.*/\1/p")
+          for i in 1 2 3; do
+            code=$(curl -s -o out.json -w '%{http_code}' "$URL/rest/v1/products?select=id&limit=1" -H "apikey: $KEY" -H "Authorization: Bearer $KEY")
+            echo "Tentativa $i: HTTP $code"; cat out.json; echo
+            [ "$code" = 200 ] && exit 0
+            sleep 30
+          done
+          echo "::error::Supabase não respondeu. Veja se o projeto foi pausado em supabase.com/dashboard."
+          exit 1
+
+      - name: Visitar a loja
+        run: curl -fsS -o /dev/null -w 'Loja: HTTP %{http_code}\n' https://telaebolsas.vercel.app/ || true
+
+      # O GitHub desliga agendamentos de repositórios sem commits por 60 dias; isto renova o prazo.
+      - name: Manter o agendamento ligado
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/keepalive.yml/enable" && echo ok
